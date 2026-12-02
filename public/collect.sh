@@ -29,6 +29,8 @@ need() { command -v "$1" >/dev/null 2>&1; }
 log() { printf '\033[2m· %s\033[0m\n' "$*" >&2; }
 need kubectl || { echo "kubectl not found" >&2; exit 1; }
 need jq || { echo "jq not found (https://jqlang.org)" >&2; exit 1; }
+# jq only ever reads stdin: a jq installed with snap has a private /tmp and
+# cannot open files created by this script there.
 
 K=(kubectl)
 [[ -n "$CONTEXT" ]] && K+=(--context "$CONTEXT")
@@ -40,7 +42,7 @@ RAW="$TMP/raw"; mkdir -p "$RAW"
 # Saves the output of a command as $RAW/<key>.json when it is valid JSON.
 save() {
   local key="$1"; shift
-  if "$@" >"$TMP/out" 2>/dev/null && jq -e . "$TMP/out" >/dev/null 2>&1; then
+  if "$@" >"$TMP/out" 2>/dev/null && jq -e . <"$TMP/out" >/dev/null 2>&1; then
     mv "$TMP/out" "$RAW/$key.json"; log "$key"
   fi
 }
@@ -61,11 +63,13 @@ for r in gateways.gateway.networking.k8s.io httproutes.gateway.networking.k8s.io
          externalsecrets.external-secrets.io secretstores.external-secrets.io clustersecretstores.external-secrets.io; do
   "${K[@]}" get "$r" -A -o json >"$TMP/crd-$r.json" 2>/dev/null && log "$r" || rm -f "$TMP/crd-$r.json"
 done
-jq -s '{apiVersion: "v1", kind: "List", items: ([.[].items[]] | map(del(.metadata.managedFields)))}' "$TMP"/k8s.json "$TMP"/cluster.json "$TMP"/secrets.json "$TMP"/crd-*.json >"$TMP/kubernetes.json" 2>/dev/null \
-  || jq -s '{apiVersion: "v1", kind: "List", items: [.[].items[]]}' "$TMP"/k8s.json "$TMP"/cluster.json "$TMP"/secrets.json >"$TMP/kubernetes.json"
+shopt -s nullglob
+cat "$TMP"/k8s.json "$TMP"/cluster.json "$TMP"/secrets.json "$TMP"/crd-*.json \
+  | jq -s '{apiVersion: "v1", kind: "List", items: ([.[].items[]?] | map(del(.metadata.managedFields)))}' >"$TMP/kubernetes.json"
+shopt -u nullglob
 
-PROVIDER_ID="$(jq -r '[.items[] | select(.kind=="Node") | .spec.providerID // ""][0] // ""' "$TMP/cluster.json")"
-REGION="$(jq -r '[.items[] | select(.kind=="Node") | .metadata.labels["topology.kubernetes.io/region"] // ""][0] // ""' "$TMP/cluster.json")"
+PROVIDER_ID="$(jq -r '[.items[] | select(.kind=="Node") | .spec.providerID // ""][0] // ""' <"$TMP/cluster.json")"
+REGION="$(jq -r '[.items[] | select(.kind=="Node") | .metadata.labels["topology.kubernetes.io/region"] // ""][0] // ""' <"$TMP/cluster.json")"
 
 # ------------------------------------------------------------------ cloud
 if [[ $NO_CLOUD -eq 0 ]]; then
@@ -78,7 +82,7 @@ if [[ $NO_CLOUD -eq 0 ]]; then
         CLUSTER="$("${G[@]}" container clusters list 2>/dev/null | jq -r --arg r "$REGION" '[.[] | select(.location | startswith($r))][0].name // empty' || true)"
         [[ -n "$CLUSTER" ]] && save gke-cluster "${G[@]}" container clusters describe "$CLUSTER" --location "$REGION"
         save cloudbuild "${G[@]}" builds list --limit="$LIMIT" --region="$REGION"
-        [[ -s "$RAW/cloudbuild.json" && "$(jq length "$RAW/cloudbuild.json")" != 0 ]] || save cloudbuild "${G[@]}" builds list --limit="$LIMIT"
+        [[ -s "$RAW/cloudbuild.json" && "$(jq length <"$RAW/cloudbuild.json")" != 0 ]] || save cloudbuild "${G[@]}" builds list --limit="$LIMIT"
         save artifact-registry "${G[@]}" artifacts repositories list
         save cloudsql "${G[@]}" sql instances list
         save buckets "${G[@]}" storage buckets list
@@ -146,12 +150,12 @@ fi
 
 # ------------------------------------------------------------------ bundle
 CTX_NAME="${CONTEXT:-$("${K[@]}" config current-context 2>/dev/null || echo cluster)}"
-jq -n --slurpfile k "$TMP/kubernetes.json" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg name "$CTX_NAME" \
-  '{kind: "PodGraphSnapshot", version: 1, generatedAt: $at, cluster: {name: $name}, kubernetes: $k[0], raw: {}}' >"$TMP/snap.json"
+jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg name "$CTX_NAME" \
+  '{kind: "PodGraphSnapshot", version: 1, generatedAt: $at, cluster: {name: $name}, kubernetes: ., raw: {}}' <"$TMP/kubernetes.json" >"$TMP/snap.json"
 for f in "$RAW"/*.json; do
   [[ -e "$f" ]] || continue
   k="$(basename "$f" .json)"
-  jq --arg k "$k" --slurpfile v "$f" '.raw[$k] = $v[0]' "$TMP/snap.json" >"$TMP/snap2.json" && mv "$TMP/snap2.json" "$TMP/snap.json"
+  cat "$TMP/snap.json" "$f" | jq -s --arg k "$k" '.[0].raw[$k] = .[1] | .[0]' >"$TMP/snap2.json" && mv "$TMP/snap2.json" "$TMP/snap.json"
 done
 cat "$TMP/snap.json"
 log "done — open the file in Pod Graph"
