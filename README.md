@@ -1,6 +1,21 @@
 # Pod Graph
 
-Mapa elegante da infraestrutura em torno de um cluster Kubernetes — **GKE, EKS, AKS** ou qualquer outro — que roda **100% no navegador**. Junta num só lugar:
+Mapa elegante da infraestrutura em torno de um cluster Kubernetes — **GKE, EKS, AKS** ou qualquer outro — que roda **100% no navegador**.
+
+**[eduardo239.com/podgraph](https://eduardo239.com/podgraph/)** · experimente com os clusters de exemplo ou com o snapshot do seu cluster.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/overview.png" alt="Visão geral de um cluster minikube no tema escuro: cadeia do commit ao tráfego, diagnóstico e saúde dos workloads"></td>
+    <td width="50%"><img src="docs/map.png" alt="Mapa no tema claro: Ingress web ligado ao host web.local e ao LoadBalancer do minikube"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Visão geral — cluster minikube, tema escuro</sub></td>
+    <td align="center"><sub>Mapa — Ingress, host e LoadBalancer</sub></td>
+  </tr>
+</table>
+
+Junta num só lugar:
 
 | Camada | O que aparece | De onde vem |
 |---|---|---|

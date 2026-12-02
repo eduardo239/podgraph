@@ -82,6 +82,9 @@ export function GraphView({ graph, lens, onLens, selected, onSelect, focus }: Pr
   const wrap = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null)
+  /** True once the user pans/zooms; until then the map re-fits whenever its area changes size. */
+  const touched = useRef(false)
+  const fitRef = useRef<() => void>(() => {})
 
   const specs = LENSES[lens]
   const lanes = useMemo(() => new Set(specs.map((s) => s.lane)), [specs])
@@ -96,7 +99,10 @@ export function GraphView({ graph, lens, onLens, selected, onSelect, focus }: Pr
   useEffect(() => {
     const el = wrap.current
     if (!el) return
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }))
+    const ro = new ResizeObserver(() => {
+      setSize({ w: el.clientWidth, h: el.clientHeight })
+      if (!touched.current) fitRef.current()
+    })
     ro.observe(el)
     setSize({ w: el.clientWidth, h: el.clientHeight })
     return () => ro.disconnect()
@@ -104,18 +110,21 @@ export function GraphView({ graph, lens, onLens, selected, onSelect, focus }: Pr
 
   const fit = useCallback(() => {
     const el = wrap.current
-    if (!el) return
+    if (!el || !el.clientWidth) return
+    touched.current = false
     const w = el.clientWidth, h = el.clientHeight
     const k = Math.min(1.1, (w - PAD * 2) / Math.max(1, lay.width), (h - PAD * 2) / Math.max(1, lay.height))
     const kk = Math.max(0.18, k)
     setView({ k: kk, x: (w - lay.width * kk) / 2, y: Math.max(PAD / 2, (h - lay.height * kk) / 2) })
   }, [lay])
+  fitRef.current = fit
   useEffect(() => { fit() }, [fit])
 
   const centerOn = useCallback((id: string) => {
     const p = lay.pos.get(id)
     const el = wrap.current
     if (!p || !el) return
+    touched.current = true
     setView((v) => {
       const k = Math.max(v.k, 0.85)
       return { k, x: el.clientWidth / 2 - (p.x + NODE_W / 2) * k, y: el.clientHeight / 2 - (p.y + NODE_H / 2) * k }
@@ -128,6 +137,7 @@ export function GraphView({ graph, lens, onLens, selected, onSelect, focus }: Pr
     if (!el) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      touched.current = true
       const r = el.getBoundingClientRect()
       const mx = e.clientX - r.left, my = e.clientY - r.top
       // Trackpads scroll with small deltas and no ctrl: pan. Wheels and pinches zoom.
@@ -145,11 +155,11 @@ export function GraphView({ graph, lens, onLens, selected, onSelect, focus }: Pr
     return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
-  const zoom = (f: number) => setView((v) => {
+  const zoom = (f: number) => { touched.current = true; setView((v) => {
     const k = Math.min(2.4, Math.max(0.12, v.k * f))
     const mx = size.w / 2, my = size.h / 2
     return { k, x: mx - ((mx - v.x) * k) / v.k, y: my - ((my - v.y) * k) / v.k }
-  })
+  }) }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -181,7 +191,7 @@ export function GraphView({ graph, lens, onLens, selected, onSelect, focus }: Pr
     const d = drag.current
     if (!d) return
     const dx = e.clientX - d.x, dy = e.clientY - d.y
-    if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true
+    if (Math.abs(dx) + Math.abs(dy) > 3) { d.moved = true; touched.current = true }
     setView((v) => ({ ...v, x: d.vx + dx, y: d.vy + dy }))
   }
   const onPointerUp = () => {
@@ -204,6 +214,7 @@ export function GraphView({ graph, lens, onLens, selected, onSelect, focus }: Pr
   const mmJump = (e: React.PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
     const lx = (e.clientX - r.left) / mm.s, ly = (e.clientY - r.top) / mm.s
+    touched.current = true
     setView((v) => ({ ...v, x: size.w / 2 - lx * v.k, y: size.h / 2 - ly * v.k }))
   }
 
